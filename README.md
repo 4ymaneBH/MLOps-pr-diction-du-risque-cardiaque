@@ -1,10 +1,33 @@
-# Pipeline MLOps explicable pour le risque cardiaque
+<h1 align="center">Cleveland Heart Risk · MLOps explicable</h1>
 
-Ce projet pédagogique entraîne un classifieur XGBoost sur les données Cleveland. Chaque prédiction expose la probabilité estimée de maladie présente et ses trois contributions TreeSHAP principales. Le modèle, l'explainer et la référence de dérive sont liés à un même run MLflow.
+<p align="center"><strong>Estimer la présence d'une maladie cardiaque, expliquer chaque prédiction et surveiller ce qui la fait changer.</strong></p>
 
-## Démarrage en trois commandes
+<p align="center">
+  <a href="https://docs.python.org/3.13/"><img src="https://img.shields.io/badge/Python-3.13-3776AB?logo=python&amp;logoColor=white" alt="Python 3.13"></a>
+  <a href="https://fastapi.tiangolo.com/"><img src="https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&amp;logoColor=white" alt="API FastAPI"></a>
+  <a href="https://doi.org/10.24432/C52P4X"><img src="https://img.shields.io/badge/Données-UCI%20Cleveland-4051B5" alt="Jeu de données UCI Cleveland"></a>
+</p>
 
-Depuis la racine du dépôt, avec Python 3.13 et [uv](https://docs.astral.sh/uv/).
+<p align="center">
+  <a href="#démarrage-rapide">Démarrage rapide</a> ·
+  <a href="#essayer-lapi">Essayer l’API</a> ·
+  <a href="#démonstration-de-dérive">Démo de dérive</a> ·
+  <a href="#vérification-de-bout-en-bout">Vérification</a>
+</p>
+
+## Le projet
+
+**Peut-on repérer un changement dans les explications du modèle avant de disposer des diagnostics de suivi ?**
+
+Ce mini-projet utilise les 303 observations historiques du jeu Cleveland pour suivre cette question de l’entraînement jusqu’au monitoring. XGBoost estime la probabilité de la classe « maladie présente ». Pour chaque prédiction, TreeSHAP indique quelles caractéristiques poussent le score vers le haut ou vers le bas. MLflow relie le modèle, l’explainer et la référence de dérive au même run.
+
+> **Résultat de la démo.** Sur 26 observations de suivi, une alerte a été déclenchée sur les contributions de `cp` (type de douleur thoracique), alors qu’aucun diagnostic de cette fenêtre n’avait encore été fourni au monitoring.
+
+## Démarrage rapide
+
+Avec [uv](https://docs.astral.sh/uv/getting-started/installation/) et Python 3.13, exécuter ces trois commandes depuis la racine du dépôt.
+
+**Windows · PowerShell**
 
 ```powershell
 uv sync --locked
@@ -12,9 +35,22 @@ $env:MLFLOW_ALLOW_MODEL_CODE_EXECUTION = "true"; uv run --locked python train.py
 uv run --locked uvicorn app:app
 ```
 
-Sous Bash, la deuxième commande est `export MLFLOW_ALLOW_MODEL_CODE_EXECUTION=true && uv run --locked python train.py`. L'option autorise le chargement de l'explainer SHAP sérialisé. Réservez-la à un stockage MLflow contrôlé contenant des artefacts de confiance.
+<details>
+<summary>macOS et Linux · Bash</summary>
 
-Ouvrir [Swagger UI](http://127.0.0.1:8000/docs) et essayer `POST /predict` avec ce corps fictif.
+```bash
+uv sync --locked
+export MLFLOW_ALLOW_MODEL_CODE_EXECUTION=true && uv run --locked python train.py
+uv run --locked uvicorn app:app
+```
+
+</details>
+
+La variable autorise MLflow à charger l’explainer sérialisé. L’activer dans les terminaux qui servent l’API ou exécutent le monitoring, avec les artefacts d’un stockage de confiance.
+
+## Essayer l’API
+
+Ouvrir [Swagger UI](http://127.0.0.1:8000/docs), choisir `POST /predict` et coller cet exemple fictif.
 
 ```json
 {
@@ -24,37 +60,87 @@ Ouvrir [Swagger UI](http://127.0.0.1:8000/docs) et essayer `POST /predict` avec 
 }
 ```
 
-`ca` et `thal` acceptent `null`. Les autres champs sont requis. L'API renvoie `probability`, une classe calculée au seuil de `0,5`, `base_value`, `top_factors` et les identifiants du run, du modèle et de l'explainer. Les contributions signées sont exprimées en log-odds. Une contribution positive augmente le score et une contribution négative le diminue. La probabilité se retrouve en appliquant la sigmoïde à la somme de la valeur de base et des **13** contributions. `GET /health` affiche les versions réellement chargées.
+`ca` et `thal` acceptent `null`. Les 13 champs font partie de la requête. Avec l’entraînement par défaut, la réponse abrégée ci-dessous est arrondie à quatre décimales.
 
-## Entraînement, versionnement et CI
+```json
+{
+  "probability": 0.9506,
+  "prediction": 1,
+  "decision_threshold": 0.5,
+  "shap_output": "log_odds",
+  "top_factors": [
+    {"feature": "cp", "shap_value": 1.1986},
+    {"feature": "ca", "shap_value": 0.8714},
+    {"feature": "thal", "shap_value": 0.7019}
+  ]
+}
+```
 
-1. `train.py` charge les [303 observations Cleveland](data/README.md). Les diagnostics d'origine `1–4` deviennent `1` et `0` reste `0`. La cible décrit la présence d'une maladie dans les données, sans horizon de prédiction. XGBoost gère les valeurs manquantes nativement. Le découpage stratifié et reproductible réserve environ 60 % à l'entraînement, 20 % à la référence hors entraînement et 20 % à la démonstration.
-2. MLflow enregistre le classifieur et TreeSHAP comme deux modèles journalisés, le manifeste de leurs identifiants, l'empreinte SHA-256 du fichier, les paramètres, les métriques hors entraînement et le graphique global de la moyenne de `|SHAP|`. Le manifeste référence exactement les deux versions d'un même run. Le format MLflow `pyfunc` conserve l'objet `TreeExplainer` ajusté, car le rechargement via le sérialiseur natif SHAP échoue avec ce `TreeEnsemble`. [Suivi du problème de sérialisation dans SHAP](https://github.com/shap/shap/issues/2122).
-3. L'API charge le dernier run terminé au démarrage. Fixer `HEART_RISK_RUN_ID` à un identifiant affiché par `train.py` permet de reproduire une version précise. `MLFLOW_TRACKING_URI` permet de choisir un autre backend de confiance. En local, le suivi utilise `.mlops/tracking.db` et les artefacts sont stockés dans `mlruns/`.
-4. GitHub Actions entraîne sur le fichier versionné, recharge les artefacts, puis vérifie les valeurs SHAP, l'additivité, le classement local et global, la réponse HTTP et le rapport de dérive. Exécuter les mêmes tests localement avec `uv run --locked python -m pytest -q`.
+Les facteurs sont classés par valeur absolue de leur contribution. Le signe donne le sens de l’effet sur le score du modèle, exprimé en log-odds. Pour reconstruire la probabilité, appliquer la sigmoïde à `base_value` plus la somme des **13** contributions. La réponse complète inclut aussi `run_id`, `model_id` et `explainer_id`. [`GET /health`](http://127.0.0.1:8000/health) affiche ces trois identifiants.
 
-Pour parcourir les artefacts du dernier run, lancer `uv run --locked mlflow ui --backend-store-uri sqlite:///.mlops/tracking.db` depuis la racine.
+## Architecture
 
-## Détecter la dérive avant les labels
+```mermaid
+flowchart LR
+    Data["UCI Cleveland"] --> Train["Entraînement XGBoost<br/>et calcul TreeSHAP"]
+    Train --> Run["Run MLflow<br/>Modèle, explainer et référence"]
+    Run --> API["FastAPI<br/>Probabilité et 3 facteurs SHAP"]
+    Run --> Monitor["Monitoring par fenêtre"]
+    Window["Observations de suivi"] --> Monitor
+    Monitor --> Drift["PSI et KS<br/>Dérive des contributions"]
+    Monitor --> Performance["Evidently<br/>Performance avec diagnostics"]
+```
 
-Garder la variable `MLFLOW_ALLOW_MODEL_CODE_EXECUTION` du démarrage pour les commandes de monitoring. Exécuter ces deux rapports sur la même cohorte de démonstration.
+| Étape | Rôle | Code |
+| --- | --- | --- |
+| Entraîner | Découpage stratifié à graine fixe. Environ 60 % pour l’entraînement, 20 % pour la référence et 20 % pour la démo. Les diagnostics Cleveland 1 à 4 deviennent la classe positive. | [`train.py`](train.py) |
+| Versionner | Le manifeste MLflow associe le classifieur et l’explainer ajusté à la référence SHAP. Le run contient aussi l’empreinte du dataset, les métriques et un graphique d’importance globale. | [`tracking.py`](src/heart_risk/tracking.py) |
+| Servir | FastAPI charge le dernier run terminé et marqué prêt. Le même couple modèle–explainer traite chaque requête. | [`app.py`](app.py) |
+| Surveiller | Le monitoring compare les contributions de chaque variable à la référence du run. Evidently produit un rapport de classification quand les deux classes sont représentées dans les labels disponibles. | [`drift_report.py`](monitoring/drift_report.py) |
 
-```powershell
+<details>
+<summary>Parcourir ou reproduire un run MLflow</summary>
+
+Le backend local utilise `.mlops/tracking.db` et les artefacts se trouvent dans `mlruns/`. La commande suivante ouvre l’interface MLflow.
+
+```bash
+uv run --locked mlflow ui --backend-store-uri sqlite:///.mlops/tracking.db
+```
+
+Définir `HEART_RISK_RUN_ID` sur l’identifiant affiché par `train.py` pour épingler une version. `MLFLOW_TRACKING_URI` permet de sélectionner un autre backend de confiance. L’explainer ajusté est enregistré avec MLflow `pyfunc`, car le sérialiseur natif de SHAP échoue au rechargement pour ce type de modèle. [Suivi de la sérialisation TreeExplainer](https://github.com/shap/shap/issues/2122).
+
+</details>
+
+## Démonstration de dérive
+
+La démo sélectionne les observations `cp=4` dans la partition dédiée. Elle conserve les valeurs et les diagnostics d’origine. Lancer les deux commandes sur le même run pour comparer le suivi avant et après révélation des labels.
+
+```bash
 uv run --locked python -m monitoring.drift_report --demo --output-dir reports/early
 uv run --locked python -m monitoring.drift_report --demo --with-demo-labels --output-dir reports/labeled
 ```
 
-La cohorte de démonstration sélectionne les observations `cp=4` dans la partition réservée, sans modifier les observations ni leurs diagnostics. Le premier rapport calcule les signaux SHAP avant l'arrivée des labels. Le second révèle les diagnostics, calcule les métriques de classification et génère `performance.html` avec Evidently si les deux classes sont présentes. `shap_drift.json` contient les identifiants MLflow, les effectifs, le PSI, la statistique KS et les p-valeurs brutes et corrigées de Holm pour chaque variable.
+| Observation | Résultat pour le jeu fourni, graine 42 |
+| --- | --- |
+| Fenêtres comparées | 61 observations de référence et 26 observations de suivi |
+| Avant les labels | Alerte sur `cp` · PSI **1,279** · KS **0,595** · p ajustée **0,0000173** |
+| Après les labels | AUC ROC de **0,895** sur la fenêtre de suivi et de **0,933** sur la référence |
 
-Avec le jeu fourni et la graine 42, la fenêtre de 26 observations a déclenché une alerte sur `cp` face aux 61 observations de référence. Le PSI vaut `1,279`, la statistique KS `0,595` et la p-valeur ajustée `0,0000173`. Après révélation des labels, l'AUC de la fenêtre était de `0,895` et celle de la référence de `0,933`. Ces estimations sur deux petits échantillons décrivent cette démonstration.
+`shap_drift.json` contient les statistiques et les versions MLflow. Le deuxième rapport ajoute `performance.html`, le tableau de bord généré par Evidently. Pour analyser un autre lot, utiliser `--current chemin.csv --run-id <id>`. Le CSV contient les 13 colonnes de l’API et peut inclure `target` codé en 0 ou 1. Les cellules `target` vides sont exclues du calcul de performance.
 
-Pour analyser une autre fenêtre, passer `--current chemin.csv --run-id <id>`. Le CSV contient les 13 colonnes de l'API et, si disponibles, les labels binaires dans `target`. Les cellules `target` vides sont ignorées dans le calcul de performance. La référence d'explication est celle enregistrée lors de l'entraînement et la fenêtre est évaluée avec le même couple modèle–explainer.
+Le PSI (indice de stabilité de population) et le test de Kolmogorov–Smirnov (KS) mesurent les changements de distribution des contributions SHAP. La démo déclenche une alerte à partir de 20 observations par fenêtre, avec un PSI ≥ 0,25 et une p-valeur KS corrigée par Holm < 0,05. Ces résultats sur un petit échantillon montrent qu’un signal de dérive est disponible avant les labels. Mesurer son pouvoir d’anticipation en pratique demanderait des cohortes indépendantes suivies dans le temps.
 
-Le PSI utilise les quantiles de la référence, des bornes pour les valeurs hors plage et un lissage des classes vides. Une alerte demande au moins 20 observations dans chaque fenêtre, un PSI d'au moins `0,25` et une p-valeur KS ajustée inférieure à `0,05`. Ces seuils servent à la démonstration. Le faible effectif et les attributions répétées limitent la précision des tests. La démo montre la disponibilité du signal avant les labels. Il faudrait des fenêtres temporelles indépendantes et des résultats observés pour mesurer sa capacité à anticiper une dégradation clinique.
+## Vérification de bout en bout
 
-## Confidentialité, audit et limites cliniques
+```bash
+uv run --locked python -m pytest -q
+```
 
-- Usage pédagogique sur des données publiques historiques. Le score n'a pas été validé cliniquement. Une utilisation clinique exigerait une validation externe, une étude de calibration, une évaluation par sous-groupes et une supervision humaine.
-- L'API ne conserve pas les corps des requêtes. Pour des données de santé réelles, définir la finalité et la durée de conservation, limiter l'accès, chiffrer les flux et le stockage, et pseudonymiser les données utilisées pour la surveillance. Tenir les données et rapports sensibles hors de Git.
-- Au Maroc, vérifier avec la CNDP et l'organisme responsable le régime applicable avant tout traitement de données de santé, notamment les formalités et les conditions de transfert. [Loi marocaine 09-08](https://bdj.mmsp.gov.ma/Fr/Document/8974-Dahir.aspx).
-- Pour un audit en exploitation, conserver dans un journal protégé la date, l'identifiant de requête pseudonyme, les identifiants du modèle et de l'explainer, le seuil et la décision. Les rapports agrégés permettent de relier une investigation à une fenêtre et à une version. Documenter l'analyse humaine des alertes et la décision de maintenir ou de remplacer le modèle.
+Les sept tests entraînent un modèle dans un backend MLflow isolé et vérifient le rechargement de l’explainer, l’additivité et les classements SHAP, les réponses HTTP ainsi que les rapports de dérive et de performance. Un essai local séparé a aussi lancé Uvicorn et testé `/health` et `/predict` sur une vraie connexion HTTP. [Exécutions GitHub Actions](https://github.com/4ymaneBH/MLOps-pr-diction-du-risque-cardiaque/actions/workflows/ci.yml).
+
+## Données, confidentialité et limites
+
+- **Données.** La cible correspond au diagnostic observé au moment de la collecte des données historiques. [Provenance et licence CC BY 4.0 du jeu Cleveland](data/README.md).
+- **Usage.** Projet pédagogique. Un usage clinique exigerait une validation externe, une évaluation de la calibration et des sous-groupes, ainsi qu’une supervision humaine.
+- **Confidentialité.** Les corps des requêtes restent en mémoire pendant leur traitement. Sur des données de santé réelles, définir la finalité et la rétention, restreindre l’accès, chiffrer les données et tenir les artefacts sensibles hors de Git. Vérifier les formalités applicables avec l’organisme responsable et la CNDP. [Loi marocaine 09-08](https://bdj.mmsp.gov.ma/Fr/Document/8974-Dahir.aspx).
+- **Audit.** En exploitation, conserver dans un journal protégé la date, un identifiant de requête pseudonyme, les versions MLflow, le seuil et la décision. Documenter l’examen des alertes et les décisions de maintien ou de remplacement du modèle.
