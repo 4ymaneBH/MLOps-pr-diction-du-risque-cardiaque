@@ -8,3 +8,13 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local tracking, reports, and tooling
+/.mlops/
+/mlruns/
+/mlflow.db
+/reports/
+/.dist/
+
+# Private local copy of the assignment
+/Mini-projet Pipeline MLOps explicable pour la prédiction du risque cardiaque.pdf
