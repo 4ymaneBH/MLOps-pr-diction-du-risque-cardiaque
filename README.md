@@ -12,7 +12,8 @@
   <a href="#démarrage-rapide">Démarrage rapide</a> ·
   <a href="#essayer-lapi">Essayer l’API</a> ·
   <a href="#démonstration-de-dérive">Démo de dérive</a> ·
-  <a href="#vérification-de-bout-en-bout">Vérification</a>
+  <a href="#vérification-de-bout-en-bout">Vérification</a> ·
+  <a href="Rapport/rapport.pdf">Rapport PDF</a>
 </p>
 
 ## Le projet

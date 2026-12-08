@@ -1,0 +1,141 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{lmodern,microtype}
+\usepackage[margin=25mm]{geometry}
+\usepackage{booktabs,tabularx,xcolor}
+\usepackage{hyperref}
+
+\definecolor{accent}{HTML}{17565E}
+\definecolor{muted}{HTML}{48565C}
+\hypersetup{
+  colorlinks=true,
+  urlcolor=accent,
+  pdftitle={Pipeline MLOps explicable pour la prédiction du risque cardiaque},
+  pdfsubject={Mini-projet de MLOps et Cloud computing}
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\newcommand{\rubrique}[1]{\section*{\color{accent}\sffamily #1}}
+
+\begin{document}
+
+{\color{muted}\sffamily Mini-projet de MLOps et Cloud computing \hfill Pr. El Qadi\par}
+\vspace{7mm}
+{\LARGE\bfseries\sffamily Pipeline MLOps explicable pour\\
+la prédiction du risque cardiaque\par}
+\vspace{2mm}
+{\color{accent}\rule{\linewidth}{0.7pt}}\par
+
+Le projet estime la probabilité de présence d'une maladie cardiaque à partir
+des données Cleveland. Il étudie si la surveillance des contributions SHAP
+peut signaler un changement dans les explications du modèle avant que les
+diagnostics de suivi soient disponibles.
+
+\rubrique{Entraînement et versionnement}
+
+Le jeu UCI Cleveland contient 303 observations historiques et 13 variables
+d'entrée. Les diagnostics de 1 à 4 forment la classe positive. Un découpage
+stratifié (graine 42) réserve 181 observations à l'entraînement, 61 à la
+référence et 61 à la démonstration.
+
+\texttt{train.py} entraîne un classifieur XGBoost et calcule les contributions
+avec \texttt{shap.TreeExplainer}. Un même run MLflow associe le modèle,
+l'explainer sérialisé via \texttt{pyfunc} et les explications de référence. Ce
+format permet de recharger l'explainer XGBoost malgré une limite du sérialiseur
+SHAP natif. Le run consigne l'empreinte SHA-256 des données, les paramètres, les
+métriques et un graphique d'importance globale (moyenne de $|\mathrm{SHAP}|$).
+
+\rubrique{API et contrôle d'intégration}
+
+\texttt{POST /predict} renvoie la probabilité, la classe au seuil de 0,5 et les
+trois contributions les plus fortes en valeur absolue. Leur signe indique le
+sens de l'effet sur le score en log-odds. La valeur de base et la somme des
+13 contributions reconstituent ce score, puis la sigmoïde donne la probabilité.
+Les identifiants du run, du modèle et de l'explainer permettent de tracer la réponse.
+La variable \texttt{HEART\_RISK\_RUN\_ID} permet de fixer le run utilisé par l'API.
+
+Les tests rechargent les artefacts MLflow et vérifient les valeurs SHAP,
+l'additivité, les classements locaux et le classement global. Ils couvrent aussi
+l'API et les rapports de suivi. GitHub Actions exécute la suite à chaque push
+et pull request avec les dépendances verrouillées.
+
+\rubrique{Démarrage local}
+
+Depuis la racine du dépôt, avec Bash, \texttt{uv} et Python 3.13.
+{\small
+\begin{verbatim}
+uv sync --locked
+export MLFLOW_ALLOW_MODEL_CODE_EXECUTION=true && uv run --locked python train.py
+uv run --locked uvicorn app:app
+\end{verbatim}}
+Utiliser le chargement MLflow uniquement avec des artefacts de confiance.
+
+\newpage
+
+\rubrique{Surveillance de la dérive}
+
+\texttt{monitoring/drift\_report.py} compare la distribution des contributions
+SHAP signées de chaque variable à sa référence MLflow, avec le même couple
+modèle et explainer. Il calcule l'indice de
+stabilité de population (PSI) et la statistique de Kolmogorov--Smirnov (KS).
+Une alerte exige au moins 20 observations dans chacune des deux fenêtres,
+un PSI $\geq 0{,}25$ et une valeur \(p\) ajustée par Holm $< 0{,}05$.
+
+Le fichier \texttt{shap\_drift.json} conserve les statistiques et les identifiants de version.
+Quand les diagnostics sont fournis, le script calcule l'exactitude et le score
+de Brier. Si les deux classes sont présentes, il calcule aussi l'AUC ROC et
+génère un rapport de classification HTML avec Evidently.
+
+\rubrique{Résultat de la démonstration}
+
+La démo compare les 61 observations de référence aux 26 observations de la
+partition de démonstration dont le type de douleur thoracique est codé
+\texttt{cp=4}. Le même modèle est appliqué aux 26 observations avant et après
+la révélation de leurs diagnostics.
+
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.22}
+\begin{tabularx}{\linewidth}{@{}lX@{}}
+\toprule
+\textbf{Étape} & \textbf{Résultat observé} \\
+\midrule
+Avant les diagnostics & Alerte sur \texttt{cp}, avec PSI de 1,279, KS de 0,595
+et valeur \(p\) ajustée de 0,0000173. \\
+Après les diagnostics & AUC ROC de 0,895 sur le suivi et de 0,933 sur la référence. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+L'alerte est disponible avant le calcul de la performance sur la fenêtre.
+L'écart d'AUC compare deux groupes de composition différente dans une démo
+rétrospective. Mesurer l'avance de l'alerte sur une éventuelle baisse de
+performance demanderait un suivi longitudinal sur des cohortes externes et
+une évaluation des fausses alertes.
+
+\rubrique{Confidentialité, conformité et audit}
+
+Ce prototype est destiné à l'enseignement. Avant tout usage clinique, il
+faudrait valider la calibration et la performance par sous-groupe et prévoir
+une supervision humaine. Au Maroc, les traitements de données de santé relèvent
+de la loi 09-08. Les formalités applicables sont à vérifier auprès de la CNDP.
+\href{https://www.cndp.ma/formalites/}{Formalités CNDP.}
+
+Avec des données de santé réelles, il faudrait limiter la collecte et la durée
+de conservation, chiffrer les données et restreindre l'accès aux artefacts MLflow,
+y compris les CSV de référence. Un journal d'audit protégé conserverait un
+identifiant pseudonyme, l'horodatage, les versions, le seuil, la décision et
+la suite donnée aux alertes.
+
+\vfill
+{\small\color{muted}Sources\enspace
+\href{https://archive.ics.uci.edu/dataset/45/heart+disease}{UCI Heart Disease (Cleveland)}
+\enspace\textperiodcentered\enspace
+\href{https://www.sciencedirect.com/science/article/pii/S1532046425001315}{dos Santos Silva et al., 2025 (dérive)}
+\enspace\textperiodcentered\enspace
+\href{https://github.com/4ymaneBH/MLOps-pr-diction-du-risque-cardiaque}{Dépôt}\par}
+
+\end{document}
